@@ -1,4 +1,4 @@
-// The Commons file already confirmed for each painting (260 of them).
+// The Commons file already confirmed for each painting (261 of them).
 // These exact names are looked up first, 25 per request, so a normal check needs no slow
 // Commons searches. If a file is renamed or deleted, the rules in artists.js take over.
 // To refresh: npm run verify-images -- --pin
@@ -263,5 +263,6 @@ export const CONFIRMED = {
   "tanguy/The Similar Splendour": "Yves Tanguy La splendeur semblable 1930.jpg",
   "manet/Olympia": "Edouard Manet - Olympia - Google Art Project 3.jpg",
   "vangogh/Vase with Twelve Sunflowers (repetition)": "Vincent Willem van Gogh, Dutch - Sunflowers - Google Art Project.jpg",
-  "vangogh/Vase with Fifteen Sunflowers (repetition)": "Zonnebloemen - s0031V1962 - Van Gogh Museum.jpg"
+  "vangogh/Vase with Fifteen Sunflowers (repetition)": "Zonnebloemen - s0031V1962 - Van Gogh Museum.jpg",
+  "derain/Bathers": "Les Baigneuses, par André Derain.jpg"
 };

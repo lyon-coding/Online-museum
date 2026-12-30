@@ -1234,8 +1234,8 @@ export const ARTISTS = [
         search: { q: 'André Derain Turning Road L\'Estaque', all: ['derain', 'estaque'] }
       },
       {
-        title: 'Bathers', year: 1907, date: '1907',
-        desc: 'Heavy, simplified nudes in a landscape of muted greens and ochres. Here Derain leaves Fauve colour behind for solid volume and firm structure.',
+        title: 'Bathers', year: 1907, date: '1907', collection: 'Museum of Modern Art, New York',
+        desc: 'Three large nudes stand against deep blue and dark green. Their bodies are cut into hard, angular planes of ochre and orange, with heavy outlines. Derain is moving from Fauve colour toward solid, Cézanne-like structure.',
         search: { q: 'André Derain Bathers 1907 baigneuses', all: ['derain', 'bathers|baigneuses'] }
       }
     ]
