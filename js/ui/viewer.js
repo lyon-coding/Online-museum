@@ -25,6 +25,7 @@ export class Viewer {
         <button class="icon-btn viewer-close" data-close aria-label="Close">✕</button>
         <div class="viewer-image">
           <div class="spinner"></div>
+          <div class="viewer-wait" role="status"></div>
           <img alt="" draggable="false" />
           <button class="icon-btn nav prev" aria-label="Previous painting">‹</button>
           <button class="icon-btn nav next" aria-label="Next painting">›</button>
@@ -55,7 +56,11 @@ export class Viewer {
         this._zoomAt(this.view.s * (b.dataset.zoom === 'in' ? 1.6 : 1 / 1.6), r.left + r.width / 2, r.top + r.height / 2, true);
       })
     );
-    this.img.addEventListener('load', () => this.imgBox.classList.remove('loading'));
+    this.wait = root.querySelector('.viewer-wait');
+    this.img.addEventListener('load', () => {
+      this.imgBox.classList.remove('loading');
+      this.wait.textContent = '';
+    });
     this.img.addEventListener('error', () => this._fallback());
     this._bindGestures();
     window.addEventListener('keydown', (e) => {
@@ -83,6 +88,7 @@ export class Viewer {
   close() {
     if (!this.isOpen()) return;
     this.root.classList.remove('open');
+    clearTimeout(this._retry);
     this.img.removeAttribute('src');
     this.onClose && this.onClose();
   }
@@ -221,16 +227,31 @@ export class Viewer {
   }
 
   _fallback() {
-    if (this._sources && this._sources.length > 1) {
-      this._sources.shift();
-      this.img.src = this._sources[0];
-    } else this.imgBox.classList.remove('loading');
+    if (!this._sources || !this.isOpen()) return;
+    // Refused or interrupted: usually Wikimedia is busy. Alternate between the two files, waiting longer each time.
+    this.imgBox.classList.add('loading');
+    const n = ++this._tries;
+    if (n > 7) {
+      this.wait.textContent = 'Wikimedia Commons is not sending this picture right now. Try again in a few minutes.';
+      this.imgBox.classList.add('failed');
+      return;
+    }
+    this.wait.textContent = 'Wikimedia Commons is busy. Trying again…';
+    clearTimeout(this._retry);
+    this._retry = setTimeout(() => {
+      this.img.removeAttribute('src');
+      this.img.src = this._sources[n % 3 === 2 ? 1 : 0];
+    }, Math.min(15000, 1500 * 1.7 ** (n - 1)));
   }
 
   _render() {
     const { painting, info } = this.works[this.index];
     const a = this.artist;
     this.view = { s: 1, x: 0, y: 0 };
+    clearTimeout(this._retry);
+    this._tries = 0;
+    this.wait.textContent = '';
+    this.imgBox.classList.remove('failed');
     this._large = false;
     this.img.style.width = '';
     this._apply();
@@ -253,11 +274,6 @@ export class Viewer {
       this.img.src = info.thumb;
       this.img.alt = `${painting.title} by ${a.name}`;
       credit.innerHTML = `Image: <a href="${esc(info.page)}" target="_blank" rel="noopener">Wikimedia Commons</a> · ${esc(info.license || 'Public domain')}${info.credit ? ' · ' + esc(info.credit) : ''}`;
-      // fetch the neighbours so moving on is instant
-      for (const d of [1, -1]) {
-        const n = this.works[(this.index + d + this.works.length) % this.works.length].info;
-        if (n && n.thumb) new Image().src = n.thumb;
-      }
     } else {
       this._sources = null;
       this.img.removeAttribute('src');

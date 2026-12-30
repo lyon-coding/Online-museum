@@ -95,6 +95,7 @@ index.html              page shell and overlays
 css/style.css           interface styles
 js/main.js              app: renderer, room changes, picking, UI wiring
 js/images.js            Wikimedia Commons resolver (browser + Node)
+js/loadqueue.js         loads pictures politely, retries when Wikimedia is busy
 js/data/artists.js      artists, paintings (chronological), influences, contemporaries
 js/data/confirmed.js    the Commons file confirmed for each painting
 js/data/movements.js    movements: where each came from, what it became

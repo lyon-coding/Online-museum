@@ -846,6 +846,19 @@ kbd {
 .viewer-image.loading .spinner {
   opacity: 1;
 }
+.viewer-wait {
+  position: absolute;
+  top: calc(50% + 34px);
+  left: 0;
+  right: 0;
+  padding: 0 60px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--ink-2);
+}
+.viewer-image.failed .spinner {
+  display: none;
+}
 @keyframes spin {
   to {
     transform: rotate(360deg);

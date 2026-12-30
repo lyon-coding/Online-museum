@@ -3,6 +3,7 @@ import { RoomEnvironment } from '../vendor/addons/RoomEnvironment.js';
 import { ARTISTS, LOBBY, INFLUENCES, CONTEMPORARIES, artistById } from './data/artists.js';
 import { MOVEMENTS, movementById } from './data/movements.js';
 import { loadImages, paintingKey } from './images.js';
+import { LoadQueue } from './loadqueue.js';
 import { buildRoom, EYE } from './museum/room.js';
 import { FloorMirror } from './museum/mirror.js';
 import { Controls } from './museum/controls.js';
@@ -145,7 +146,7 @@ function glimpseOf(id) {
   const { info } = list.find((w) => step && w.painting.title === step.painting) || list[0];
   return small(info);
 }
-const small = (info) => (info.thumb && info.ow > 600 ? { ...info, thumb: info.thumb.replace(/\/\d+px-/, '/500px-') } : info);
+const small = (info) => (info.thumb && info.ow > 600 ? { ...info, glimpse: true, thumb: info.thumb.replace(/\/\d+px-/, '/500px-') } : { ...info, glimpse: true });
 
 function linkTo(id, kind, text) {
   const a = artistById[id];
@@ -183,6 +184,7 @@ function linksFor(id) {
 // ───────────────────────────── textures ─────────────────────────────
 const loader = new THREE.TextureLoader();
 loader.setCrossOrigin('anonymous');
+const pictures = new LoadQueue((url) => loader.loadAsync(url), { size: coarse ? 4 : 6 });
 const texCache = new Map(); // url -> Promise<Texture|null>
 function getTexture(info) {
   if (!info || info.placeholder) return Promise.resolve(null);
@@ -193,15 +195,17 @@ function getTexture(info) {
     texCache.set(url, p);
     return p;
   }
-  const p = loader
-    .loadAsync(url)
-    .then((t) => {
-      t.colorSpace = THREE.SRGBColorSpace;
-      t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-      t.userData.keep = true;
-      return t;
-    })
-    .catch(() => null);
+  // pictures of this room first, then the glimpses through its doors
+  const p = pictures.get(url, info.glimpse ? 1 : 0).then((t) => {
+    if (!t) {
+      if (texCache.get(url) === p) texCache.delete(url); // not loaded: ask again next time
+      return null;
+    }
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    t.userData.keep = true;
+    return t;
+  });
   texCache.set(url, p);
   // keep GPU memory bounded
   while (texCache.size > (coarse ? 28 : 48)) {
@@ -228,6 +232,8 @@ function enterRoom(id, { from = null, via = null, at = null } = {}) {
     scene.remove(room.group);
     room.dispose();
   }
+  // forget cancelled requests now, so the new room can ask for the same pictures again
+  for (const url of pictures.clear()) texCache.delete(url);
   const artist = roomOf(id);
   room = buildRoom({
     artist,

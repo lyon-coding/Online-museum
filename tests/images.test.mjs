@@ -77,6 +77,35 @@ test('confirmed files belong to known paintings', async () => {
   assert.equal(new Set(Object.values(CONFIRMED)).size, Object.keys(CONFIRMED).length);
 });
 
+test('picture queue: limits parallel loads, respects priority, retries refusals, can be cleared', async () => {
+  const { LoadQueue } = await import('../js/loadqueue.js');
+  let now = 0;
+  let most = 0;
+  const order = [];
+  const refused = new Set(['b']);
+  const load = async (u) => {
+    order.push(u);
+    most = Math.max(most, ++now);
+    await new Promise((r) => setTimeout(r, 5));
+    now--;
+    if (refused.delete(u)) throw new Error('429');
+    return u.toUpperCase();
+  };
+  const q = new LoadQueue(load, { size: 1, delays: [10, 10] });
+  const got = await Promise.all([q.get('a'), q.get('door', 1), q.get('b')]);
+  assert.deepEqual(got, ['A', 'DOOR', 'B']);
+  assert.equal(most, 1);
+  assert.ok(order.indexOf('b') < order.indexOf('door'));
+  const never = new LoadQueue(async () => { throw new Error('429'); }, { size: 2, delays: [5] });
+  assert.equal(await never.get('x'), null);
+  const busy = new LoadQueue(load, { size: 1 });
+  const first = busy.get('c');
+  const second = busy.get('d');
+  busy.clear();
+  assert.equal(await second, null);
+  assert.equal(await first, 'C');
+});
+
 test('data integrity', () => {
   const ids = new Set(ARTISTS.map((a) => a.id));
   const mv = new Set(MOVEMENTS.map((m) => m.id));
