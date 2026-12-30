@@ -29,9 +29,15 @@ jobs:
           node-version: 22
       - run: npm test
       # Bake the verified image list so visitors don't have to query Commons.
-      # If Commons is unreachable the site still works: it then checks images in the browser.
+      # If Commons is unreachable, keep the list from the last deploy; failing that,
+      # the site checks the images in the visitor's browser.
       - name: Verify images on Wikimedia Commons
-        run: node scripts/verify-images.mjs || echo "Image verification failed; the site will resolve images in the browser."
+        run: |
+          node scripts/verify-images.mjs \
+            || (echo "::warning::Image verification failed; reusing the list from the last deploy." \
+              && curl -fsS --retry 3 -o previous.json https://lyon-coding.github.io/Online-museum/data/images.json \
+              && mv previous.json data/images.json) \
+            || echo "::warning::No earlier list either; the site will check images in the browser."
       - name: Prepare site
         run: |
           mkdir _site

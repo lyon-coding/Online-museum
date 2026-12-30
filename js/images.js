@@ -5,6 +5,8 @@
 // A painting that cannot be confirmed on Commons resolves to null and is
 // left out of the museum.
 
+import { CONFIRMED } from './data/confirmed.js';
+
 const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
 const ENWIKI_API = 'https://en.wikipedia.org/w/api.php';
 const THUMB_WIDTH = 1280;
@@ -59,18 +61,45 @@ function buildUrl(base, params) {
 
 async function getJson(url, opts) {
   let lastErr;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const attempts = opts.attempts || 3;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    let wait = 600 * 2 ** attempt;
     try {
       const res = await (opts.fetch || fetch)(url, { headers: opts.headers || {} });
-      if (res.status === 429 || res.status >= 500) throw new Error(`HTTP ${res.status}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
+      if (!res.ok) {
+        // too many requests: wait as long as the server asks (within reason)
+        const after = Number(res.headers && res.headers.get('retry-after'));
+        if (after > 0) wait = Math.max(wait, Math.min(after, opts.maxWait || 5) * 1000);
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      // The API can answer "busy, try later" with a normal status: that is not "no such painting".
+      if (data.error) throw new Error(`API error: ${data.error.code || data.error.info}`);
+      return data;
     } catch (err) {
       lastErr = err;
-      await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+      if (attempt + 1 < attempts) await new Promise((r) => setTimeout(r, wait));
     }
   }
   throw lastErr;
+}
+
+/** Runs a query and follows its continuations, merging everything known about each page. */
+async function queryAll(base, params, opts) {
+  const pages = new Map();
+  const merged = { normalized: [], redirects: [] };
+  let more = {};
+  for (let i = 0; i < 10; i++) {
+    const data = await getJson(buildUrl(base, { action: 'query', ...params, ...more }), opts);
+    opts.onRequest && opts.onRequest();
+    const q = data.query || {};
+    merged.normalized.push(...(q.normalized || []));
+    merged.redirects.push(...(q.redirects || []));
+    for (const p of q.pages || []) pages.set(p.title, { ...pages.get(p.title), ...p });
+    if (!data.continue) break;
+    more = data.continue;
+  }
+  return { ...merged, pages: [...pages.values()] };
 }
 
 function toInfo(page) {
@@ -105,9 +134,7 @@ async function commonsLookup(names, opts) {
   const result = new Map();
   const unique = [...new Set(names)];
   for (const group of chunk(unique, BATCH)) {
-    const url = buildUrl(COMMONS_API, { action: 'query', ...IMAGEINFO, titles: group.map((n) => 'File:' + n).join('|') });
-    const data = await getJson(url, opts);
-    const q = data.query || {};
+    const q = await queryAll(COMMONS_API, { ...IMAGEINFO, titles: group.map((n) => 'File:' + n).join('|') }, opts);
     const norm = new Map((q.normalized || []).map((n) => [n.from, n.to]));
     const byTitle = new Map();
     for (const p of q.pages || []) {
@@ -122,7 +149,6 @@ async function commonsLookup(names, opts) {
       const info = byTitle.get(norm.get(t) || t) || byTitle.get(t);
       if (info) result.set(n, info);
     }
-    opts.onRequest && opts.onRequest();
   }
   return result;
 }
@@ -132,16 +158,11 @@ async function articleLeadImages(titles, opts) {
   const result = new Map();
   const unique = [...new Set(titles)];
   for (const group of chunk(unique, BATCH)) {
-    const url = buildUrl(ENWIKI_API, {
-      action: 'query',
-      prop: 'pageimages',
-      piprop: 'name',
-      pilicense: 'free',
-      redirects: '1',
-      titles: group.join('|')
-    });
-    const data = await getJson(url, opts);
-    const q = data.query || {};
+    const q = await queryAll(
+      ENWIKI_API,
+      { prop: 'pageimages', piprop: 'name', pilicense: 'free', redirects: '1', titles: group.join('|') },
+      opts
+    );
     const norm = new Map((q.normalized || []).map((n) => [n.from, n.to]));
     const redir = new Map((q.redirects || []).map((n) => [n.from, n.to]));
     const byTitle = new Map((q.pages || []).filter((p) => p.pageimage).map((p) => [p.title, p.pageimage.replace(/_/g, ' ')]));
@@ -151,7 +172,6 @@ async function articleLeadImages(titles, opts) {
       const file = byTitle.get(final);
       if (file) result.set(t, file);
     }
-    opts.onRequest && opts.onRequest();
   }
   return result;
 }
@@ -163,17 +183,8 @@ function matchesSearch(fileName, spec) {
 }
 
 async function commonsSearch(spec, opts) {
-  const url = buildUrl(COMMONS_API, {
-    action: 'query',
-    generator: 'search',
-    gsrsearch: spec.q,
-    gsrnamespace: '6',
-    gsrlimit: '20',
-    ...IMAGEINFO
-  });
-  const data = await getJson(url, opts);
-  opts.onRequest && opts.onRequest();
-  const pages = ((data.query && data.query.pages) || []).slice().sort((a, b) => (a.index || 0) - (b.index || 0));
+  const q = await queryAll(COMMONS_API, { generator: 'search', gsrsearch: spec.q, gsrnamespace: '6', gsrlimit: '20', ...IMAGEINFO }, opts);
+  const pages = q.pages.sort((a, b) => (a.index || 0) - (b.index || 0));
   for (const p of pages) {
     if (!matchesSearch(p.title, spec)) continue;
     const info = toInfo(p);
@@ -216,10 +227,11 @@ export async function resolveImages(artists, opts = {}) {
     return true;
   };
 
-  // 1. Exact file names.
+  // 1. Exact file names: the one confirmed earlier, then the candidates in artists.js.
+  const names = (j) => [CONFIRMED[j.key], ...(j.p.files || [])].filter(Boolean);
   try {
-    const found = await commonsLookup(jobs.flatMap((j) => j.p.files || []), opts);
-    for (const j of jobs) for (const f of j.p.files || []) if (!images[j.key] && claim(j, found.get(f))) break;
+    const found = await commonsLookup(jobs.flatMap(names), opts);
+    for (const j of jobs) for (const f of names(j)) if (!images[j.key] && claim(j, found.get(f))) break;
   } catch (e) {
     errors++;
     opts.onError && opts.onError(e);

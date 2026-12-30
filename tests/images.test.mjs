@@ -1,7 +1,7 @@
 // Tests the Wikimedia Commons resolver against a mocked API (no network needed).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveImages, paintingKey } from '../js/images.js';
+import { resolveImages, paintingKey, allPaintings } from '../js/images.js';
 import { ARTISTS, INFLUENCES, CONTEMPORARIES, artistById } from '../js/data/artists.js';
 import { MOVEMENTS } from '../js/data/movements.js';
 
@@ -56,6 +56,25 @@ test('resolves by exact file, by article lead image and by filtered search', asy
   // a lead image that is not on Commons is rejected → painting hidden
   assert.equal(get(manet, 'Olympia'), null);
   assert.equal(get(manet, 'The Fifer'), null);
+});
+
+test('a "busy" answer is retried, and is never read as a missing painting', async () => {
+  const monet = ARTISTS.find((a) => a.id === 'monet');
+  let calls = 0;
+  const busy = { ok: true, status: 200, json: async () => ({ error: { code: 'ratelimited' } }) };
+  const flaky = async (url) => (calls++ === 0 ? busy : mockFetch(url));
+  const ok = await resolveImages([monet], { fetch: flaky, concurrency: 1 });
+  assert.equal(ok.errors, 0);
+  assert.ok(ok.images[paintingKey('monet', { title: 'Impression, Sunrise' })]);
+  const down = await resolveImages([{ ...monet, series: [], paintings: monet.paintings.slice(0, 1) }], { fetch: async () => busy, attempts: 1 });
+  assert.ok(down.errors > 0);
+});
+
+test('confirmed files belong to known paintings', async () => {
+  const { CONFIRMED } = await import('../js/data/confirmed.js');
+  const keys = new Set(ARTISTS.flatMap((a) => allPaintings(a).map((p) => paintingKey(a.id, p))));
+  for (const k of Object.keys(CONFIRMED)) assert.ok(keys.has(k), k);
+  assert.equal(new Set(Object.values(CONFIRMED)).size, Object.keys(CONFIRMED).length);
 });
 
 test('data integrity', () => {

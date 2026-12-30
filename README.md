@@ -41,11 +41,13 @@ Picasso and Braque are mentioned in the texts, but their paintings are still und
 
 Every painting is checked against the [Wikimedia Commons](https://commons.wikimedia.org) API before it is shown. Commons only hosts public-domain and freely licensed files. A painting is shown if one of these checks succeeds:
 
-1. one of the exact Commons file names listed in `js/data/artists.js` exists;
+1. the exact Commons file confirmed earlier (`js/data/confirmed.js`), or one of the file names listed in `js/data/artists.js`, exists;
 2. or the lead image of its English Wikipedia article is a free file hosted on Commons;
 3. or a Commons search finds a file whose name matches strict patterns. Details, studies, copies and gallery photos are rejected.
 
 **A painting that cannot be confirmed is left out entirely**: it gets no frame, no label and no mention. The source page and licence of each image appear in the viewer.
+
+If Commons is too busy to answer, that never counts as "not found": requests are retried, and if many confirmed paintings are suddenly missing, the deploy keeps the list from the previous one.
 
 The check runs in one of two places:
 
@@ -60,6 +62,7 @@ It is a static site with no build step. Three.js is vendored in `vendor/`.
 npm start                 # serves the folder on http://localhost:8080
 npm test                  # data checks + resolver tests (no network needed)
 npm run verify-images     # check every painting on Commons, write data/images.json
+npm run verify-images -- --pin   # the same, and save the confirmed file names
 ```
 
 Opening `index.html` straight from disk won't work, because ES modules need a web server.
@@ -93,6 +96,7 @@ css/style.css           interface styles
 js/main.js              app: renderer, room changes, picking, UI wiring
 js/images.js            Wikimedia Commons resolver (browser + Node)
 js/data/artists.js      artists, paintings (chronological), influences, contemporaries
+js/data/confirmed.js    the Commons file confirmed for each painting
 js/data/movements.js    movements: where each came from, what it became
 js/museum/room.js       builds a room: walls, doors, paintings, lights, wall texts
 js/data/story.js        the guided story: 15 paintings and what changed at each
