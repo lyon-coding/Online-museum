@@ -24,7 +24,11 @@
         <span id="hud-name">Loading</span>
       </button>
       <div class="hud-actions">
-        <button id="timelineBtn" class="btn hud-btn" title="Timeline (T)">
+        <button id="storyBtn" class="btn hud-btn" title="Follow the story (N)" aria-label="Follow the story">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M8 19h7a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7" /></svg>
+          <span>Story</span>
+        </button>
+        <button id="timelineBtn" class="btn hud-btn" title="Timeline (T)" aria-label="Timeline">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M6 8v8M12 6v12M18 9v6" /></svg>
           <span>Timeline</span>
         </button>
@@ -36,6 +40,7 @@
     </header>
 
     <aside id="roomcard" aria-live="polite"></aside>
+    <aside id="story" aria-label="Guided story" aria-live="polite"></aside>
     <div id="tooltip" role="tooltip"></div>
     <div id="toast" role="status"></div>
     <div id="joystick" aria-hidden="true"><div class="knob"></div></div>
@@ -50,30 +55,30 @@
           Walk from Manet and the Impressionists, through Seurat, Cézanne, Van Gogh and Gauguin, to the Fauves, Cubism and the first abstract paintings of Kandinsky, Mondrian and Malevich — and on to Dada, the Bauhaus and the Surrealists Miró and Tanguy.
           Every artist has a room. Doors <strong>behind you</strong> lead to their roots, doors <strong>ahead</strong> to the painters who followed, and <strong>side doors</strong> to contemporaries of the same movement.
         </p>
-        <div class="intro-controls">
-          <div class="ctl ctl-desktop">
-            <h3>On a computer</h3>
-            <ul>
-              <li><kbd>Drag</kbd> to look around</li>
-              <li><kbd>W A S D</kbd> or arrows to walk, <kbd>Shift</kbd> to walk faster</li>
-              <li><kbd>Click</kbd> a painting to enlarge it, or the floor to walk there</li>
-              <li><kbd>T</kbd> timeline · <kbd>I</kbd> room info · <kbd>Esc</kbd> close</li>
-            </ul>
-          </div>
-          <div class="ctl ctl-touch">
-            <h3>On a phone or tablet</h3>
-            <ul>
-              <li>Drag to look around</li>
-              <li>Use the joystick (bottom left), or tap the floor to walk there</li>
-              <li>Tap a painting to enlarge it, tap a door to see where it leads</li>
-            </ul>
-          </div>
-        </div>
         <div class="load">
           <div class="load-track"><div id="loadBar" class="load-bar"></div></div>
           <div id="loadStatus" class="load-status">Preparing the galleries…</div>
         </div>
-        <button id="enterBtn" class="btn primary big" disabled>Loading…</button>
+        <div class="intro-actions">
+          <button id="enterBtn" class="btn primary big" disabled>Loading…</button>
+          <button id="storyStart" class="btn ghost big" hidden>Follow the story</button>
+        </div>
+        <div class="intro-controls">
+          <div class="ctl ctl-desktop">
+            <ul>
+              <li><kbd>Drag</kbd> to look around, <kbd>W A S D</kbd> or arrows to walk, <kbd>Shift</kbd> to walk faster</li>
+              <li><kbd>Click</kbd> a painting to step up to it, or the floor to walk there</li>
+              <li><kbd>N</kbd> story · <kbd>T</kbd> timeline · <kbd>I</kbd> room info · <kbd>Esc</kbd> close</li>
+            </ul>
+          </div>
+          <div class="ctl ctl-touch">
+            <ul>
+              <li>Drag to look around</li>
+              <li>Use the joystick (bottom left), or tap the floor to walk there</li>
+              <li>Tap a painting to step up to it, tap a door to see where it leads</li>
+            </ul>
+          </div>
+        </div>
         <p class="intro-foot">All images are public-domain or freely licensed files from Wikimedia Commons, credited with each painting. Works without a free image are not shown.</p>
       </div>
     </section>

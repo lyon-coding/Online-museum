@@ -96,3 +96,16 @@ test('data integrity', () => {
   for (const a of ARTISTS) assert.ok(INFLUENCES.some((e) => e.to === a.id) || CONTEMPORARIES.some((e) => e.a === a.id || e.b === a.id), `${a.id} reachable`);
   assert.ok(artistById.lobby);
 });
+
+test('every story step points to a painting in the artist\'s main room', async () => {
+  const { STORY } = await import('../js/data/story.js');
+  assert.ok(STORY.length >= 10);
+  for (const s of STORY) {
+    const artist = ARTISTS.find((a) => a.id === s.room);
+    assert.ok(artist, s.room);
+    const p = artist.paintings.find((x) => x.title === s.painting);
+    assert.ok(p, `${s.room}: "${s.painting}" is not in artists.js`);
+    assert.ok(!p.series, `${s.room}: "${s.painting}" hangs in a series wing`);
+    assert.ok(s.title && s.text);
+  }
+});

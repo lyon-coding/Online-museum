@@ -35,7 +35,7 @@ function bench(ctx, x, z, len = 2.4, rotY = 0) {
   const g = new THREE.Group();
   const wood = M('#6b4528', 0.55);
   const metal = M('#2a2a2a', 0.4, 0.8);
-  const leather = M('#2d2a28', 0.7);
+  const leather = M('#5b4636', 0.55);
   g.add(mesh(new THREE.BoxGeometry(len, 0.08, 0.55), wood, 0, 0.44, 0));
   g.add(mesh(new THREE.BoxGeometry(len - 0.08, 0.06, 0.48), leather, 0, 0.51, 0));
   for (const sx of [-1, 1]) {
@@ -75,12 +75,35 @@ function plant(ctx, x, z, scale = 1, tropical = false) {
       g.add(leaf);
     }
   } else {
-    const fol = M('#4f7d43', 0.85, 0, { flatShading: true });
-    for (let i = 0; i < 9; i++) {
-      const r = 0.22 + ((i * 37) % 10) / 60;
-      const s = mesh(new THREE.IcosahedronGeometry(r, 0), fol, Math.sin(i * 2.1) * 0.18, 0.8 + (i % 4) * 0.18, Math.cos(i * 2.1) * 0.18);
-      g.add(s);
+    // a small ficus: thin stems and a crown of individual leaves
+    const bark = M('#6a5236', 0.9);
+    for (let i = 0; i < 3; i++) {
+      const stem = mesh(new THREE.CylinderGeometry(0.014, 0.022, 0.75, 6), bark, Math.sin(i * 2.1) * 0.06, 0.88, Math.cos(i * 2.1) * 0.06);
+      stem.rotation.set(Math.cos(i * 2.1) * 0.16, 0, -Math.sin(i * 2.1) * 0.16);
+      g.add(stem);
     }
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    shape.quadraticCurveTo(0.055, 0.07, 0, 0.19);
+    shape.quadraticCurveTo(-0.055, 0.07, 0, 0);
+    const N = 240;
+    const leaves = new THREE.InstancedMesh(new THREE.ShapeGeometry(shape, 4), M('#ffffff', 0.55, 0, { side: THREE.DoubleSide }), N);
+    const o = new THREE.Object3D();
+    const col = new THREE.Color();
+    for (let i = 0; i < N; i++) {
+      // evenly spread directions, filled inward
+      const y = 1 - (2 * (i + 0.5)) / N;
+      const a = i * 2.39996;
+      const r = 0.24 + 0.24 * Math.abs(Math.sin(i * 12.9898));
+      const s0 = Math.sqrt(1 - y * y);
+      o.position.set(Math.cos(a) * s0 * r, 1.32 + y * r * 1.15, Math.sin(a) * s0 * r);
+      o.rotation.set(0.6 + Math.sin(i * 7.7) * 0.7, -a + Math.PI / 2, Math.sin(i * 3.1) * 0.6, 'YXZ');
+      o.scale.setScalar(0.75 + 0.5 * Math.abs(Math.sin(i * 4.3)));
+      o.updateMatrix();
+      leaves.setMatrixAt(i, o.matrix);
+      leaves.setColorAt(i, col.setHSL(0.27 + 0.04 * Math.sin(i * 1.7), 0.34, 0.2 + 0.11 * Math.abs(Math.sin(i * 5.9))));
+    }
+    g.add(leaves);
   }
   shadow(g, 0, 0, 1, 1);
   g.scale.setScalar(scale);

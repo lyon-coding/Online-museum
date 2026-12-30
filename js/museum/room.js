@@ -17,6 +17,8 @@ import {
   wainscotTextures,
   ventTexture,
   dustSprite,
+  frameShadow,
+  lightPool,
   isDark,
   shade,
   SERIF,
@@ -25,6 +27,11 @@ import {
 import { buildProps } from './props.js';
 
 export const EYE = 1.65;
+// How strongly each floor mirrors the room on computers: [strength, blur].
+const POLISH = {
+  marble: [0.62, 1.6], white: [0.5, 1.8], mondrian: [0.45, 1.8], darkwood: [0.6, 2.2], herringbone: [0.42, 2.4],
+  parquet: [0.36, 2.5], tiles: [0.36, 2.2], stone: [0.32, 2.6], concrete: [0.3, 2.8], terracotta: [0.12, 3.2]
+};
 const H = 5.4; // ceiling height
 const T = 0.3; // wall thickness
 const DW = 2.2; // door width
@@ -53,6 +60,9 @@ function buildWall(L, openings, mat, trimMat, baseMat, deco = {}) {
     if (x1 - x0 < 0.001 || y1 - y0 < 0.001) return;
     const m = box(x1 - x0, y1 - y0, T, mat);
     m.position.set((x0 + x1) / 2, (y0 + y1) / 2, -T / 2);
+    // plaster texture at a constant scale, continuous from one wall piece to the next
+    const { position, uv } = m.geometry.attributes;
+    for (let i = 0; i < position.count; i++) uv.setXY(i, (position.getX(i) + m.position.x) / 2.5, (position.getY(i) + m.position.y) / 2.5);
     g.add(m);
   };
   const base = (x0, x1) => {
@@ -140,25 +150,27 @@ function buildVestibule(link, floorMat, getTexture) {
   const preview = link.preview && !link.preview.placeholder ? link.preview : null;
   const portal = new THREE.Mesh(
     new THREE.PlaneGeometry(DW, DH),
-    new THREE.MeshBasicMaterial({ map: portalTexture({ name: link.name, color: link.color, wall: col, low: !!link.preview }), toneMapped: false })
+    new THREE.MeshBasicMaterial({ map: portalTexture({ name: link.name, color: link.color, wall: col, floor: link.floor, frame: link.frame, low: !!link.preview }), toneMapped: false })
   );
   portal.position.set(0, DH / 2, -T - VEST);
   portal.userData.action = { type: 'door', link };
   g.add(portal);
   if (link.preview) {
-    // A glimpse of the series: its first painting hangs at the end of the passage.
+    // A glimpse of what waits there: a painting on the far wall.
     const aspect = link.preview.w && link.preview.h ? link.preview.w / link.preview.h : 1.25;
-    let pw = DW - 0.6;
+    const big = link.kind === 'Series';
+    let pw = big ? 1.35 : 1.12;
     let ph = pw / aspect;
-    if (ph > DH * 0.55) {
-      ph = DH * 0.55;
+    const maxH = DH * (big ? 0.42 : 0.34);
+    if (ph > maxH) {
+      ph = maxH;
       pw = ph * aspect;
     }
-    const cy = DH * 0.6;
-    const frame = box(pw + 0.12, ph + 0.12, 0.04, std(shade(col, -0.35), 0.5));
+    const cy = DH * 0.585;
+    const frame = box(pw + 0.1, ph + 0.1, 0.04, new THREE.MeshBasicMaterial({ color: { gilt: '#a57f3a', wood: '#4a3020', black: '#161616', white: '#f4f1ea' }[link.frame] || '#e6e2d9', toneMapped: false }));
     frame.position.set(0, cy, -T - VEST + 0.03);
     g.add(frame);
-    const mat = new THREE.MeshBasicMaterial({ color: shade(col, -0.2) });
+    const mat = new THREE.MeshBasicMaterial({ color: shade(col, -0.2), toneMapped: false });
     const pic = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), mat);
     pic.position.set(0, cy, -T - VEST + 0.055);
     pic.userData.action = { type: 'door', link };
@@ -175,69 +187,73 @@ function buildVestibule(link, floorMat, getTexture) {
   return { group: g, portal };
 }
 
-function frameMaterials(style) {
-  switch (style) {
-    case 'gilt':
-      return { b: 0.13, d: 0.09, outer: std('#b48a3c', 0.32, { metalness: 0.9 }), inner: std('#7a5a26', 0.4, { metalness: 0.8 }) };
-    case 'wood':
-      return { b: 0.09, d: 0.07, outer: std('#4a3020', 0.5), inner: std('#2c1c12', 0.6) };
-    case 'black':
-      return { b: 0.045, d: 0.06, outer: std('#141414', 0.45), inner: std('#141414', 0.5) };
-    case 'white':
-      return { b: 0.06, d: 0.06, outer: std('#f1eee8', 0.5), inner: std('#e2ded6', 0.6) };
-    default:
-      return { b: 0, d: 0.04, outer: std('#efeee9', 0.8), inner: null };
+// Frame mouldings. b: width of the frame; profile: cross-section from the picture's edge
+// outwards, as [distance from the picture, height above the wall] in metres.
+const FRAMES = {
+  gilt: {
+    b: 0.13, color: '#d2a850', roughness: 0.36, metalness: 0.78,
+    profile: [[0, 0.022], [0, 0.04], [0.008, 0.047], [0.018, 0.046], [0.024, 0.036], [0.034, 0.034], [0.05, 0.04], [0.066, 0.053], [0.08, 0.072], [0.092, 0.084], [0.104, 0.088], [0.115, 0.083], [0.122, 0.068], [0.13, 0.062], [0.13, 0]]
+  },
+  wood: {
+    b: 0.09, color: '#54371f', roughness: 0.42, metalness: 0,
+    profile: [[0, 0.022], [0, 0.044], [0.008, 0.05], [0.016, 0.044], [0.03, 0.046], [0.052, 0.058], [0.068, 0.068], [0.08, 0.068], [0.09, 0.056], [0.09, 0]]
+  },
+  black: { b: 0.045, color: '#161616', roughness: 0.4, metalness: 0, profile: [[0, 0.022], [0, 0.056], [0.004, 0.06], [0.041, 0.06], [0.045, 0.056], [0.045, 0]] },
+  white: { b: 0.06, color: '#f1eee8', roughness: 0.5, metalness: 0, profile: [[0, 0.022], [0, 0.05], [0.005, 0.056], [0.05, 0.062], [0.06, 0.056], [0.06, 0]] }
+};
+const frameWidth = (style) => (FRAMES[style] ? FRAMES[style].b : 0);
+
+/** Sweeps a profile around a w × h opening, with mitred corners. */
+function mouldingGeometry(w, h, profile) {
+  const corners = [[1, -1], [1, 1], [-1, 1], [-1, -1]];
+  const pos = [];
+  const uv = [];
+  const along = [0];
+  for (let j = 1; j < profile.length; j++) along.push(along[j - 1] + Math.hypot(profile[j][0] - profile[j - 1][0], profile[j][1] - profile[j - 1][1]));
+  const total = along[along.length - 1];
+  const pt = (j, c) => [c[0] * (w / 2 + profile[j][0]), c[1] * (h / 2 + profile[j][0]), profile[j][1]];
+  for (let k = 0; k < 4; k++) {
+    const c0 = corners[k];
+    const c1 = corners[(k + 1) % 4];
+    const axis = k % 2; // 0: vertical side, 1: horizontal side
+    for (let j = 0; j + 1 < profile.length; j++) {
+      const quad = [[j, c0], [j + 1, c0], [j + 1, c1], [j, c0], [j + 1, c1], [j, c1]];
+      for (const [jj, c] of quad) {
+        const p = pt(jj, c);
+        pos.push(...p);
+        uv.push(p[axis ? 0 : 1] / 0.22, along[jj] / total);
+      }
+    }
   }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return g;
 }
 
 function buildFrame(w, h, style, high = false) {
   const g = new THREE.Group();
-  const f = frameMaterials(style);
+  const f = FRAMES[style];
+  if (!f) {
+    // stretched canvas without frame
+    const d = 0.04;
+    const c = box(w, h, d, std('#efeee9', 0.8));
+    c.position.z = d / 2 - 0.005;
+    g.add(c);
+    return { group: g, canvasZ: d + 0.003 };
+  }
+  const mat = std(f.color, f.roughness, { metalness: f.metalness });
   if (high && style === 'gilt') {
     // carved, chased-gold relief on the moulding
-    f.outer.bumpMap = ornamentBump();
-    f.outer.bumpScale = 2;
-    f.inner.bumpMap = ornamentBump();
-    f.inner.bumpScale = 1.5;
+    mat.bumpMap = ornamentBump();
+    mat.bumpScale = 1.2;
   }
-  if (f.b === 0) {
-    // stretched canvas without frame
-    const c = box(w, h, f.d, f.outer);
-    c.position.z = f.d / 2 - 0.005;
-    g.add(c);
-    return { group: g, depth: f.d };
-  }
-  const W = w + 2 * f.b;
-  const Hh = h + 2 * f.b;
-  const top = box(W, f.b, f.d, f.outer);
-  top.position.set(0, h / 2 + f.b / 2, f.d / 2);
-  const bot = top.clone();
-  bot.position.y = -top.position.y;
-  const left = box(f.b, h, f.d, f.outer);
-  left.position.set(-w / 2 - f.b / 2, 0, f.d / 2);
-  const right = left.clone();
-  right.position.x = -left.position.x;
-  g.add(top, bot, left, right);
-  if (style === 'gilt') {
-    // inner lip and a fine outer bead
-    const lip = 0.025;
-    const t2 = box(w + lip * 2, lip, f.d * 0.6, f.inner);
-    t2.position.set(0, h / 2 + lip / 2, f.d * 0.3);
-    const b2 = t2.clone();
-    b2.position.y = -t2.position.y;
-    const l2 = box(lip, h, f.d * 0.6, f.inner);
-    l2.position.set(-w / 2 - lip / 2, 0, f.d * 0.3);
-    const r2 = l2.clone();
-    r2.position.x = -l2.position.x;
-    g.add(t2, b2, l2, r2);
-    const bead = box(W + 0.02, Hh + 0.02, 0.02, f.inner);
-    bead.position.z = 0.01;
-    g.add(bead);
-  }
+  g.add(new THREE.Mesh(mouldingGeometry(w, h, f.profile), mat));
   const back = box(w, h, 0.02, std('#222', 0.9));
   back.position.z = 0.01;
   g.add(back);
-  return { group: g, depth: f.d };
+  return { group: g, canvasZ: 0.024 };
 }
 
 function paintingSize(aspect) {
@@ -364,7 +380,7 @@ export function buildRoom(opts) {
 
   // ── materials ──
   const wallTex = wallTexture(style.wall);
-  const wallMat = std(style.wall, 0.92, { map: wallTex, bumpMap: wallTex, bumpScale: 0.4 });
+  const wallMat = std('#ffffff', 0.92, { map: wallTex, bumpMap: wallTex, bumpScale: 0.4 });
   const classic = isLobby || style.frame === 'gilt' || style.frame === 'wood';
   const dark = isDark(style.wall);
   const trimMat = std(dark ? shade(style.wall, -0.1) : '#f4f1ea', 0.6);
@@ -373,7 +389,8 @@ export function buildRoom(opts) {
   const floorMap = fl.map.clone();
   floorMap.needsUpdate = true;
   floorMap.repeat.set(W / fl.tile, D / fl.tile);
-  const floorMat = std('#ffffff', fl.roughness, { map: floorMap, bumpMap: floorMap, bumpScale: 0.6, envMapIntensity: 0.6 });
+  const floorMat = std('#ffffff', fl.roughness, { map: floorMap, bumpMap: floorMap, bumpScale: 0.6, envMapIntensity: opts.mirror ? 0.25 : 0.6 });
+  if (opts.mirror) opts.mirror.apply(floorMat, ...(POLISH[style.floor] || [0.3, 2.5]));
 
   // ── floor & ceiling ──
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorMat);
@@ -401,13 +418,13 @@ export function buildRoom(opts) {
   const cw = Math.max(2, W * 0.42);
   const cd = Math.max(2, D * 0.55);
   const WELL = 0.9;
-  const ceilMat = std('#f3f1ec', 0.95);
+  const ceilMat = std('#f3efe6', 0.95, { emissive: dark ? '#4a443c' : '#6b655b', emissiveIntensity: 0.5 });
   const ceilPart = (x, z, w, d) => {
     if (w <= 0 || d <= 0) return;
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), ceilMat);
     m.rotation.x = Math.PI / 2;
     m.position.set(x, H, z);
-    m.userData.noShadow = true;
+    m.userData.blocksSun = true;
     group.add(m);
   };
   ceilPart(0, (cd / 2 + hd) / 2, W, hd - cd / 2);
@@ -415,19 +432,33 @@ export function buildRoom(opts) {
   ceilPart((cw / 2 + hw) / 2, 0, hw - cw / 2, cd);
   ceilPart(-(cw / 2 + hw) / 2, 0, hw - cw / 2, cd);
   // the well's four inner walls
-  const wellMat = std('#ece9e2', 0.95, { side: THREE.DoubleSide });
+  const wellMat = std('#f1ede4', 0.95, { side: THREE.DoubleSide, emissive: '#8c867a', emissiveIntensity: 0.6 });
   for (const [x, z, w, ry] of [[0, cd / 2, cw, Math.PI], [0, -cd / 2, cw, 0], [cw / 2, 0, cd, -Math.PI / 2], [-cw / 2, 0, cd, Math.PI / 2]]) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, WELL), wellMat);
     m.position.set(x, H + WELL / 2, z);
     m.rotation.y = ry;
-    m.userData.noShadow = true;
+    m.userData.blocksSun = true;
     group.add(m);
   }
-  const sky = new THREE.Mesh(new THREE.PlaneGeometry(cw, cd), new THREE.MeshBasicMaterial({ map: skylightTexture(skyColor), color: '#e3dfd6' }));
+  const sky = new THREE.Mesh(new THREE.PlaneGeometry(cw, cd), new THREE.MeshBasicMaterial({ map: skylightTexture(skyColor), color: '#f6f1e8', toneMapped: false }));
   sky.rotation.x = Math.PI / 2;
   sky.position.y = H + WELL;
   sky.userData.noShadow = true;
   group.add(sky);
+  // glazing bars
+  const barMat = std('#d9d5cc', 0.6);
+  const nx = Math.max(2, Math.round(cw / 1.5));
+  const nz = Math.max(3, Math.round(cd / 1.7));
+  for (let i = 1; i < nx; i++) {
+    const m = box(0.07, 0.14, cd, barMat);
+    m.position.set(-cw / 2 + (i * cw) / nx, H + WELL - 0.08, 0);
+    group.add(m);
+  }
+  for (let i = 1; i < nz; i++) {
+    const m = box(cw, 0.1, 0.06, barMat);
+    m.position.set(0, H + WELL - 0.07, -cd / 2 + (i * cd) / nz);
+    group.add(m);
+  }
   // a moulded lip around the opening
   const cofferMat = std('#e9e6df', 0.9);
   for (const [x, z, w, d] of [[0, cd / 2 + 0.06, cw + 0.24, 0.12], [0, -cd / 2 - 0.06, cw + 0.24, 0.12], [cw / 2 + 0.06, 0, 0.12, cd], [-cw / 2 - 0.06, 0, 0.12, cd]]) {
@@ -451,13 +482,13 @@ export function buildRoom(opts) {
   const wallL = new THREE.Color(style.wall).getHSL({}).l;
   const bright = wallL > 0.75;
   const high = opts.quality === 'high';
-  const hemiI = bright ? 0.45 : wallL < 0.3 ? 1.5 : 0.8;
-  const hemi = new THREE.HemisphereLight(skyColor, shade(style.wall, -0.2), high ? hemiI * 0.75 : hemiI);
+  const hemiI = bright ? 0.55 : wallL < 0.3 ? 1.25 : 0.8;
+  const hemi = new THREE.HemisphereLight(skyColor, shade(style.wall, -0.2), high ? hemiI * 0.8 : hemiI);
   group.add(hemi);
   if (high) {
     // daylight falling through the skylight, casting soft shadows
-    const sun = new THREE.DirectionalLight(skyColor, bright ? 0.9 : 1.3);
-    sun.position.set(cw * 0.3, H + 8, cd * 0.15);
+    const sun = new THREE.DirectionalLight(new THREE.Color(skyColor).lerp(new THREE.Color('#ffd9a0'), 0.35), bright ? 1.5 : 2.1);
+    sun.position.set(cw * 0.34, H + 9, cd * 0.16);
     sun.target.position.set(0, 0, 0);
     sun.castShadow = true;
     const ext = Math.max(W, D) * 0.6;
@@ -465,12 +496,12 @@ export function buildRoom(opts) {
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.03;
-    sun.shadow.radius = 4;
+    sun.shadow.radius = 5;
     group.add(sun, sun.target);
     // faint shafts of light under the skylight
     // Soft volume: brightest when looking through a face, fading at face edges and toward the floor.
     const shaftMat = new THREE.ShaderMaterial({
-      uniforms: { color: { value: new THREE.Color(skyColor) }, strength: { value: 0.06 } },
+      uniforms: { color: { value: new THREE.Color(skyColor) }, strength: { value: 0.09 } },
       vertexShader: `
         varying vec2 vUv; varying vec3 vN; varying vec3 vV;
         void main() {
@@ -531,9 +562,21 @@ export function buildRoom(opts) {
     });
   }
   for (const z of [-D / 4, D / 4]) {
-    const p = new THREE.PointLight(style.light, bright ? 4 : wallL < 0.3 ? 14 : 8, 14, 1.6);
+    const p = new THREE.PointLight(style.light, bright ? 3 : wallL < 0.3 ? 10 : 6, 14, 1.6);
     p.position.set(0, H - 0.8, z);
     group.add(p);
+  }
+
+  if (!high) {
+    // a painted pool of daylight under the skylight
+    const pool = new THREE.Mesh(
+      new THREE.PlaneGeometry(cw * 1.5, cd * 1.25),
+      new THREE.MeshBasicMaterial({ color: skyColor, alphaMap: lightPool(), transparent: true, opacity: dark ? 0.16 : 0.24, depthWrite: false, blending: THREE.AdditiveBlending })
+    );
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(0, 0.0035, 0);
+    pool.renderOrder = 1;
+    group.add(pool);
   }
 
   // ── doors ──
@@ -585,7 +628,7 @@ export function buildRoom(opts) {
   for (const name of ['back', 'front', 'left', 'right']) {
     const xf = wallXf[name];
     const deco = classic
-      ? { wain: wainscotTextures(shade(style.wall, dark ? 0.04 : -0.03)), railMat: trimMat, pictureRail: true }
+      ? { wain: wainscotTextures(shade(style.wall, dark ? 0.04 : -0.03)), railMat: trimMat, pictureRail: name === 'left' || name === 'right' }
       : {};
     const wg = buildWall(xf.len, openings[name], wallMat, trimMat, baseMat, deco);
     wg.position.set(...xf.pos);
@@ -705,19 +748,35 @@ export function buildRoom(opts) {
     }
   }
 
+  const accent = !movement ? '#9a7b47' : dark ? shade(movement.color, 0.22) : shade(movement.color, -0.08);
+
   // Helper: put a mesh flat on a wall at local x/y.
   const onWall = (wall, mesh, lx, y, off = 0.02) => {
     mesh.position.set(lx, y, off);
     wallGroups[wall].add(mesh);
   };
 
-  const panelOpts = { bg: dark ? shade(style.wall, -0.08) : '#f7f3ec', accent: movement ? movement.color : '#9a7b47' };
+  // Soft shadow behind anything hung on a wall (slightly lower, as the light comes from above).
+  const dropShadow = (parent, w, h, x, y, opacity) => {
+    const k = 1 / 0.6;
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry((w + 0.16) * k, (h + 0.16) * k),
+      new THREE.MeshBasicMaterial({ color: '#000', alphaMap: frameShadow(), transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 })
+    );
+    m.position.set(x, y - 0.09, 0.0045);
+    m.userData.noShadow = true;
+    m.renderOrder = 1;
+    parent.add(m);
+  };
+
+  const panelOpts = { bg: dark ? shade(style.wall, -0.08) : '#f7f3ec', accent };
   const panel = (wall, lx, pw, ph, content, action) => {
     const tex = textPanel({ ...panelOpts, ...content, width: pw, height: ph });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), std('#ffffff', 0.85, { map: tex }));
-    onWall(wall, m, lx, 1.75);
-    const back = box(pw + 0.06, ph + 0.06, 0.02, std(dark ? '#111' : '#d8d2c7', 0.8));
-    onWall(wall, back, lx, 1.75, 0.008);
+    onWall(wall, m, lx, 1.75, 0.078);
+    const back = box(pw + 0.05, ph + 0.05, 0.06, std(dark ? '#111' : '#d8d2c7', 0.8));
+    onWall(wall, back, lx, 1.75, 0.03);
+    dropShadow(wallGroups[wall], pw, ph, lx, 1.75, 0.35);
     m.userData.action = action || { type: 'info' };
     interactives.push(m);
     return m;
@@ -757,7 +816,9 @@ export function buildRoom(opts) {
       ]
     });
     const chart = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 3.0), std('#ffffff', 0.8, { map: movementChart(movements, 5.6, 3.0) }));
-    onWall('right', chart, 0, 2.0);
+    onWall('right', chart, 0, 2.0, 0.078);
+    onWall('right', box(5.66, 3.06, 0.06, std('#14110f', 0.6)), 0, 2.0, 0.03);
+    dropShadow(wallGroups.right, 5.6, 3.0, 0, 2.0, 0.4);
     chart.userData.action = { type: 'timeline' };
     interactives.push(chart);
     panel('back', -W / 4, 3.2, 2.1, {
@@ -780,7 +841,7 @@ export function buildRoom(opts) {
       title: sr.title,
       subtitle: `A series by ${artist.parent.name} · ${sr.date}`,
       color: dark ? '#f3ede2' : '#2a2520',
-      accent: movement ? movement.color : '#9a7b47',
+      accent,
       width: W * 0.86,
       height: 1.3
     });
@@ -807,7 +868,7 @@ export function buildRoom(opts) {
       title: artist.name,
       subtitle: `${artist.born}–${artist.died} · ${movement ? movement.short : ''}`,
       color: dark ? '#f3ede2' : '#2a2520',
-      accent: movement ? movement.color : '#9a7b47',
+      accent,
       width: W * 0.86,
       height: 1.3
     });
@@ -821,7 +882,7 @@ export function buildRoom(opts) {
         links.front.length ? { type: 'info' } : { type: 'timeline' });
     }
     // Back wall: roots.
-    onWall('back', new THREE.Mesh(new THREE.PlaneGeometry(W * 0.6, 1.0), new THREE.MeshBasicMaterial({ map: wallLettering({ title: 'Roots', subtitle: 'where this art came from', color: dark ? '#f3ede2' : '#2a2520', accent: movement ? movement.color : '#9a7b47', width: W * 0.6, height: 1.0 }), transparent: true })), 0, H - 0.85);
+    onWall('back', new THREE.Mesh(new THREE.PlaneGeometry(W * 0.6, 1.0), new THREE.MeshBasicMaterial({ map: wallLettering({ title: 'Roots', subtitle: 'where this art came from', color: dark ? '#f3ede2' : '#2a2520', accent, width: W * 0.6, height: 1.0 }), transparent: true })), 0, H - 0.85);
     const bp = sidePanels('back', links.back.length);
     if (bp.length) {
       panel('back', bp[0].x, bp[0].pw, 1.9, { kicker: 'Influences', title: `${artist.short}'s sources`, body: artist.roots });
@@ -831,6 +892,7 @@ export function buildRoom(opts) {
 
   // ── paintings ──
   const paintingMeshes = [];
+  const views = []; // for each painting: where to stand to look at it
   let pIndex = -1;
   works.forEach((wk, slotIndex) => {
     if (wk.wing) return;
@@ -838,9 +900,15 @@ export function buildRoom(opts) {
     const { side, z } = placement[slotIndex];
     const aspect = wk.info && wk.info.w && wk.info.h ? wk.info.w / wk.info.h : 1.25;
     const { w, h } = paintingSize(aspect);
+    // eye level, but tall works hang clear of the chair rail
+    const cy = classic ? Math.max(1.85, 1.02 + frameWidth(style.frame) + h / 2) : 1.85;
     const pg = new THREE.Group();
     const frame = buildFrame(w, h, style.frame, opts.quality === 'high');
     pg.add(frame.group);
+    {
+      const b2 = 2 * frameWidth(style.frame);
+      dropShadow(pg, w + b2, h + b2, 0, 0, dark ? 0.6 : 0.42);
+    }
     // canvas weave relief, scaled to the painting's size
     const weave = canvasWeave().clone();
     weave.wrapS = weave.wrapT = THREE.RepeatWrapping;
@@ -860,7 +928,7 @@ export function buildRoom(opts) {
       : new THREE.MeshStandardMaterial(matOpts);
     mat.emissiveMap = mat.map;
     const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-    canvasMesh.position.z = style.frame === 'none' ? frame.depth + 0.003 : frame.depth * 0.5 + 0.004;
+    canvasMesh.position.z = frame.canvasZ;
     canvasMesh.userData.action = { type: 'painting', index: k };
     pg.add(canvasMesh);
     interactives.push(canvasMesh);
@@ -880,7 +948,7 @@ export function buildRoom(opts) {
       new THREE.PlaneGeometry(0.5, 0.21),
       std('#ffffff', 0.7, { map: plaqueTexture({ index: k + 1, title: wk.painting.title, date: wk.painting.date, dark }) })
     );
-    pl.position.set(w / 2 + 0.2 + 0.25 + (style.frame === 'gilt' ? 0.1 : 0), 1.45 - 1.85, 0.012);
+    pl.position.set(w / 2 + 0.2 + 0.25 + (style.frame === 'gilt' ? 0.1 : 0), 1.45 - cy, 0.012);
     pl.userData.action = { type: 'painting', index: k };
     pg.add(pl);
     interactives.push(pl);
@@ -889,9 +957,9 @@ export function buildRoom(opts) {
     pg.add(plBack);
     if (classic && opts.quality === 'high') {
       // two brass wires from the picture rail to the top of the frame
-      const fb = frameMaterials(style.frame).b;
+      const fb = frameWidth(style.frame);
       const topY = h / 2 + fb;
-      const railY = H - 0.6 - 1.85;
+      const railY = H - 0.6 - cy;
       const wireMat = std('#b59a5e', 0.3, { metalness: 0.9 });
       for (const sx of [-1, 1]) {
         const a = new THREE.Vector3(sx * w * 0.32, topY - 0.02, 0.02);
@@ -910,21 +978,25 @@ export function buildRoom(opts) {
 
     // the painting hangs on a side wall, facing into the room
     if (side === 'left') {
-      pg.position.set(-hw + 0.01, 1.85, z);
+      pg.position.set(-hw + 0.01, cy, z);
       pg.rotation.y = Math.PI / 2;
     } else {
-      pg.position.set(hw - 0.01, 1.85, z);
+      pg.position.set(hw - 0.01, cy, z);
       pg.rotation.y = -Math.PI / 2;
     }
     group.add(pg);
+    {
+      const into = side === 'left' ? 1 : -1;
+      views.push({ x: into * -hw, y: cy, z, into, w, h, yaw: into * (Math.PI / 2) });
+    }
 
     // spotlight from the ceiling
     const nx = side === 'left' ? 1 : -1;
-    const spot = new THREE.SpotLight(style.light, bright ? 32 : 50, 12, 0.5, 0.65, 1.6);
+    const spot = new THREE.SpotLight(style.light, bright ? 34 : 50, 12, 0.5, 0.8, 1.6);
     spot.position.set(pg.position.x + nx * 2.2, H - 0.25, z);
-    spot.target.position.set(pg.position.x, 1.75, z);
+    spot.target.position.set(pg.position.x, cy - 0.1, z);
     const dist = spot.position.distanceTo(spot.target.position);
-    spot.angle = Math.min(0.75, Math.atan((Math.max(w, h) / 2 + 0.45) / dist));
+    spot.angle = Math.min(0.75, Math.atan((Math.max(w, h) / 2 + 0.75) / dist));
     group.add(spot, spot.target);
     lights.push(spot);
     // small light fixture on the ceiling track
@@ -1032,7 +1104,7 @@ export function buildRoom(opts) {
       if (o.geometry) o.geometry.dispose();
       const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
       for (const m of mats) {
-        for (const key of ['map', 'emissiveMap']) {
+        for (const key of ['map', 'emissiveMap', 'alphaMap', 'bumpMap']) {
           const t = m[key];
           if (t && !t.userData.keep && !t.userData.shared) t.dispose();
         }
@@ -1047,9 +1119,10 @@ export function buildRoom(opts) {
       const m = Array.isArray(o.material) ? o.material[0] : o.material;
       const basic = m && (m.isMeshBasicMaterial || m.transparent);
       o.receiveShadow = !basic;
-      o.castShadow = !basic && !o.userData.noShadow && o !== floor;
+      o.castShadow = (!basic && !o.userData.noShadow && o !== floor) || !!o.userData.blocksSun;
+      if (o.userData.blocksSun) o.receiveShadow = false;
     });
   }
 
-  return { group, interactives, paintingMeshes, collide, spawn, dispose, animate, W, D, H, doors, isLobby };
+  return { group, floor, interactives, paintingMeshes, views, collide, spawn, dispose, animate, W, D, H, doors, isLobby };
 }

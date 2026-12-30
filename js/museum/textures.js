@@ -139,12 +139,12 @@ export function floorTexture(type) {
       const t = S / n;
       for (let i = 0; i < n; i++)
         for (let j = 0; j < n; j++) {
-          ctx.fillStyle = shade('#b4654a', (rand() - 0.5) * 0.12);
+          ctx.fillStyle = shade('#9c6650', (rand() - 0.5) * 0.09);
           ctx.fillRect(i * t, j * t, t, t);
         }
       noise(ctx, S, S, 22, rand, 2);
-      ctx.strokeStyle = '#d9c2a8';
-      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#b39a84';
+      ctx.lineWidth = 4;
       for (let i = 0; i <= n; i++) {
         ctx.beginPath();
         ctx.moveTo(i * t, 0);
@@ -289,7 +289,7 @@ export function wallTexture(color) {
   ctx.fillRect(0, 0, S, S);
   const rand = rng(parseInt(color.slice(1), 16));
   noise(ctx, S, S, 7, rand, 2);
-  noise(ctx, S, S, 5, rand, 32);
+  noise(ctx, S, S, 2.5, rand, 32);
   return finish(c, { repeat: [1, 1] });
 }
 
@@ -439,34 +439,122 @@ export function doorSign({ kind, name, years, color, dark }) {
   return finish(c);
 }
 
-/** Glowing panel at the end of a doorway passage. */
-export function portalTexture({ name, color, wall, low = false }) {
+const FLOOR_TONES = {
+  parquet: '#b98a5b', darkwood: '#5a3a28', herringbone: '#8a5d3a', terracotta: '#9c6650', marble: '#ddd6c9', stone: '#c4bcad',
+  tiles: '#b98f7a', concrete: '#a3a19c', white: '#e2e0db', mondrian: '#e8e5dd'
+};
+const FRAME_TONES = { gilt: '#b48a3c', wood: '#4a3020', black: '#161616', white: '#f4f1ea', none: '#e9e6de' };
+
+/**
+ * The view through a doorway: the next gallery in one-point perspective, in its own
+ * colours, with frames along the walls. `low` leaves the middle free for a painting.
+ */
+export function portalTexture({ name, color, wall, floor = 'parquet', frame = 'gilt', low = false }) {
   const W = 512;
-  const H = 768;
+  const H = 722;
   const c = canvas(W, H);
   const ctx = c.getContext('2d');
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, shade(wall, 0.12));
-  g.addColorStop(1, shade(wall, -0.1));
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-  const r = ctx.createRadialGradient(W / 2, H * 0.45, 10, W / 2, H * 0.45, W * 0.8);
-  r.addColorStop(0, 'rgba(255,255,255,0.55)');
-  r.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = r;
-  ctx.fillRect(0, 0, W, H);
-  const ty = low ? H * 0.9 : H * 0.57;
-  ctx.fillStyle = color;
-  ctx.fillRect(W * 0.3, ty + H * 0.05, W * 0.4, 6);
+  const dark = isDark(wall);
+  // back wall of the next room
+  const x0 = W * 0.17;
+  const x1 = W * 0.83;
+  const y0 = H * 0.13;
+  const y1 = H * 0.79;
+  const poly = (pts, fill) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+    ctx.fill();
+  };
+  const grad = (ax, ay, bx, by, a, b) => {
+    const g = ctx.createLinearGradient(ax, ay, bx, by);
+    g.addColorStop(0, a);
+    g.addColorStop(1, b);
+    return g;
+  };
+  // ceiling with its skylight
+  poly([[0, 0], [W, 0], [x1, y0], [x0, y0]], grad(0, 0, 0, y0, '#cfcac0', '#f1ede4'));
+  poly([[W * 0.3, 0], [W * 0.7, 0], [W * 0.61, y0 * 0.8], [W * 0.39, y0 * 0.8]], '#fffdf6');
+  // side walls and back wall
+  poly([[0, 0], [x0, y0], [x0, y1], [0, H]], grad(0, 0, x0, 0, shade(wall, dark ? -0.03 : -0.1), shade(wall, dark ? 0.05 : -0.02)));
+  poly([[W, 0], [x1, y0], [x1, y1], [W, H]], grad(W, 0, x1, 0, shade(wall, dark ? -0.03 : -0.12), shade(wall, dark ? 0.05 : -0.03)));
+  poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], grad(0, y0, 0, y1, shade(wall, dark ? 0.1 : 0.03), shade(wall, dark ? 0.0 : -0.05)));
+  // floor, with light falling on it and the walls reflected at the far end
+  const ft = FLOOR_TONES[floor] || '#a89a86';
+  poly([[x0, y1], [x1, y1], [W, H], [0, H]], grad(0, y1, 0, H, shade(ft, 0.09), shade(ft, -0.12)));
+  const pool = ctx.createRadialGradient(W / 2, y1 + (H - y1) * 0.45, 4, W / 2, y1 + (H - y1) * 0.45, W * 0.36);
+  pool.addColorStop(0, 'rgba(255,248,228,0.5)');
+  pool.addColorStop(1, 'rgba(255,248,228,0)');
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x0, y1);
+  ctx.lineTo(x1, y1);
+  ctx.lineTo(W, H);
+  ctx.lineTo(0, H);
+  ctx.clip();
+  ctx.fillStyle = pool;
+  ctx.fillRect(0, y1, W, H - y1);
+  ctx.restore();
+  // skirting
+  ctx.strokeStyle = shade(wall, dark ? 0.12 : -0.22);
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(0, H - 6);
+  ctx.lineTo(x0, y1 - 2);
+  ctx.lineTo(x1, y1 - 2);
+  ctx.lineTo(W, H - 6);
+  ctx.stroke();
+  // paintings seen at an angle on both side walls, each in its pool of light
+  const tone = FRAME_TONES[frame] || '#8a6a3a';
+  const onSide = (side, u0, u1, seed) => {
+    const X = (u) => (side < 0 ? x0 * u : W - (W - x1) * u);
+    const Y = (u, v) => {
+      const top = y0 * u;
+      const bot = H + (y1 - H) * u;
+      return top + (bot - top) * v;
+    };
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(side < 0 ? 0 : x1, 0, x0, H);
+    ctx.clip();
+    const mx = X((u0 + u1) / 2);
+    const my = Y((u0 + u1) / 2, 0.44);
+    const glow = ctx.createRadialGradient(mx, my, 4, mx, my, H * 0.2);
+    glow.addColorStop(0, 'rgba(255,240,210,0.5)');
+    glow.addColorStop(1, 'rgba(255,240,210,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+    const quad = (a, b, t, bt, fill) => poly([[X(a), Y(a, t)], [X(b), Y(b, t)], [X(b), Y(b, bt)], [X(a), Y(a, bt)]], fill);
+    quad(u0, u1, 0.32, 0.56, tone);
+    const pal = ['#7f97a3', '#a78a5e', '#6d7f62', '#9a6a55'];
+    quad(u0 + 0.05, u1 - 0.05, 0.34, 0.54, pal[seed % 4]);
+  };
+  const seed = name.length;
+  onSide(-1, 0.12, 0.42, seed);
+  onSide(-1, 0.6, 0.86, seed + 1);
+  onSide(1, 0.12, 0.42, seed + 2);
+  onSide(1, 0.6, 0.86, seed + 3);
+  // the name of the room, lettered on its back wall
+  const ty = low ? y0 + (y1 - y0) * 0.88 : y0 + (y1 - y0) * 0.5;
   ctx.textAlign = 'center';
-  ctx.fillStyle = isDark(wall) ? '#fff' : '#1d1a17';
-  let size = 84;
+  ctx.fillStyle = dark ? '#fbf6ec' : '#221d18';
+  let size = 62;
   ctx.font = `600 ${size}px ${SERIF}`;
-  while (ctx.measureText(name).width > W * 0.86 && size > 24) {
-    size -= 4;
+  while (ctx.measureText(name).width > (x1 - x0) * 0.92 && size > 20) {
+    size -= 2;
     ctx.font = `600 ${size}px ${SERIF}`;
   }
   ctx.fillText(name, W / 2, ty);
+  ctx.fillStyle = color;
+  ctx.fillRect(W * 0.42, ty + 14, W * 0.16, 5);
+  // depth: the passage frames the view with a soft shadow
+  const v = ctx.createRadialGradient(W / 2, H * 0.48, W * 0.35, W / 2, H * 0.48, H * 0.68);
+  v.addColorStop(0, 'rgba(20,14,8,0)');
+  v.addColorStop(1, 'rgba(20,14,8,0.38)');
+  ctx.fillStyle = v;
+  ctx.fillRect(0, 0, W, H);
   return finish(c);
 }
 
@@ -546,24 +634,71 @@ export function blobShadow() {
   return shadowTex;
 }
 
-/** Soft glow texture for skylights. */
+/** Sky seen through the frosted glass of a skylight: a soft tint with faint clouds. */
 export function skylightTexture(color = '#ffffff') {
   const S = 256;
   const c = canvas(S, S);
   const ctx = c.getContext('2d');
-  ctx.fillStyle = color;
+  const g = ctx.createLinearGradient(0, 0, S, S);
+  g.addColorStop(0, shade(color, -0.07));
+  g.addColorStop(0.5, color);
+  g.addColorStop(1, shade(color, -0.04));
+  ctx.fillStyle = g;
   ctx.fillRect(0, 0, S, S);
-  ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-  ctx.lineWidth = 6;
-  for (let i = 1; i < 4; i++) {
-    ctx.beginPath();
-    ctx.moveTo((i * S) / 4, 0);
-    ctx.lineTo((i * S) / 4, S);
-    ctx.moveTo(0, (i * S) / 4);
-    ctx.lineTo(S, (i * S) / 4);
-    ctx.stroke();
+  const rand = rng(42);
+  for (let i = 0; i < 26; i++) {
+    const x = rand() * S;
+    const y = rand() * S;
+    const r = 20 + rand() * 60;
+    const cl = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const cool = i % 2;
+    cl.addColorStop(0, cool ? 'rgba(178,200,220,0.22)' : 'rgba(255,255,255,0.4)');
+    cl.addColorStop(1, cool ? 'rgba(178,200,220,0)' : 'rgba(255,255,255,0)');
+    ctx.fillStyle = cl;
+    ctx.fillRect(0, 0, S, S);
   }
   return finish(c);
+}
+
+/** Soft rectangular shadow that a hanging frame throws on the wall behind it. */
+export function frameShadow() {
+  return cached('frameShadow', () => {
+    const S = 256;
+    const c = canvas(S, S);
+    const ctx = c.getContext('2d');
+    ctx.filter = 'blur(20px)';
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(S * 0.2, S * 0.2, S * 0.6, S * 0.6);
+    if (ctx.filter !== 'blur(20px)') {
+      // no canvas filters (older Safari): stack translucent rectangles instead
+      ctx.clearRect(0, 0, S, S);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      for (let i = 0; i < 24; i++) {
+        const o = S * (0.06 + i * 0.0115);
+        ctx.fillRect(o, o, S - 2 * o, S - 2 * o);
+      }
+    }
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, S, S);
+    return finish(c, { srgb: false });
+  });
+}
+
+/** Round pool of light, brightest in the middle (alpha map). */
+export function lightPool() {
+  return cached('lightPool', () => {
+    const S = 128;
+    const c = canvas(S, S);
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    g.addColorStop(0, '#fff');
+    g.addColorStop(0.5, '#777');
+    g.addColorStop(1, '#000');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+    return finish(c, { srgb: false });
+  });
 }
 
 export { shade, isDark };

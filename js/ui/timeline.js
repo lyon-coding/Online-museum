@@ -22,6 +22,7 @@ export class Timeline {
           <div>
             <h2>Timeline</h2>
             <p>How each movement grew out of the last. Tap an artist to see their roots and legacy, then enter their room.</p>
+            <div class="tl-progress"></div>
           </div>
           <div class="sheet-actions">
             <button class="btn ghost" data-lobby>Entrance hall</button>
@@ -30,7 +31,7 @@ export class Timeline {
         </div>
         <div class="tl-body">
           <div class="tl-labels"></div>
-          <div class="tl-scroll"><svg class="tl-svg"></svg></div>
+          <div class="tl-scroll"><svg class="tl-axis" aria-hidden="true"></svg><svg class="tl-svg"></svg></div>
         </div>
         <div class="tl-detail"></div>
       </div>`;
@@ -45,7 +46,9 @@ export class Timeline {
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.isOpen()) this.close();
     });
-    this.svg = root.querySelector('svg');
+    this.svg = root.querySelector('.tl-svg');
+    this.axis = root.querySelector('.tl-axis');
+    this.visited = new Set();
     this.labels = root.querySelector('.tl-labels');
     this.detail = root.querySelector('.tl-detail');
     this.scroll = root.querySelector('.tl-body');
@@ -71,7 +74,9 @@ export class Timeline {
   _layout() {
     const svg = this.svg;
     svg.innerHTML = '';
-    this.labels.innerHTML = '';
+    this.axis.innerHTML = '';
+    // blank corner above the lane labels; stays in place with the year axis
+    this.labels.innerHTML = `<div class="tl-corner" style="height:${AXIS}px"></div>`;
     const width = this._x(Y1) + 30;
     let y = AXIS;
     this.lanes = [];
@@ -98,6 +103,9 @@ export class Timeline {
     svg.setAttribute('width', width);
     svg.setAttribute('height', height);
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.style.marginTop = `-${AXIS}px`;
+    this.axis.setAttribute('width', width);
+    this.axis.setAttribute('height', AXIS);
 
     const el = (tag, attrs, parent = svg) => {
       const e = document.createElementNS(NS, tag);
@@ -119,14 +127,13 @@ export class Timeline {
       lab.addEventListener('click', () => this.selectMovement(l.m.id));
       this.labels.appendChild(lab);
     });
-    this.labels.style.paddingTop = AXIS + 'px';
 
     // axis
     for (let yr = 1860; yr <= 1940; yr += 5) {
       const major = yr % 10 === 0;
-      el('line', { x1: this._x(yr), x2: this._x(yr), y1: major ? 18 : 24, y2: height, class: major ? 'tl-grid major' : 'tl-grid' });
+      el('line', { x1: this._x(yr), x2: this._x(yr), y1: AXIS, y2: height, class: major ? 'tl-grid major' : 'tl-grid' });
       if (major) {
-        const t = el('text', { x: this._x(yr), y: 14, class: 'tl-year' });
+        const t = el('text', { x: this._x(yr), y: 21, class: 'tl-year' }, this.axis);
         t.textContent = yr;
       }
     }
@@ -170,12 +177,21 @@ export class Timeline {
       g.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') this._enter(a.id);
       });
+      const tick = el('text', { x: this._x(a.end) - 8, y: a._y + 4.5, class: 'tl-tick' }, g);
+      tick.textContent = '✓';
       this.barEls[a.id] = g;
     }
   }
 
+  /** Marks the rooms the visitor has already been to. */
+  setVisited(ids) {
+    this.visited = new Set([...ids].filter((id) => this.byId[id]));
+  }
+
   open(currentId) {
     this.current = currentId;
+    for (const [id, g] of Object.entries(this.barEls)) g.classList.toggle('visited', this.visited.has(id));
+    this.root.querySelector('.tl-progress').textContent = `${this.visited.size} of ${this.artists.length} rooms visited`;
     this.root.classList.add('open');
     if (currentId && this.byId[currentId]) {
       this.select(currentId);

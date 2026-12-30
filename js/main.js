@@ -4,10 +4,13 @@ import { ARTISTS, LOBBY, INFLUENCES, CONTEMPORARIES, artistById } from './data/a
 import { MOVEMENTS, movementById } from './data/movements.js';
 import { loadImages, paintingKey } from './images.js';
 import { buildRoom, EYE } from './museum/room.js';
+import { FloorMirror } from './museum/mirror.js';
 import { Controls } from './museum/controls.js';
 import { setMaxAnisotropy } from './museum/textures.js';
 import { Viewer } from './ui/viewer.js';
 import { Timeline } from './ui/timeline.js';
+import { Story } from './ui/story.js';
+import { STORY } from './data/story.js';
 import { esc, years } from './ui/util.js';
 
 const params = new URLSearchParams(location.search);
@@ -18,17 +21,18 @@ const $ = (s) => document.querySelector(s);
 const canvas = $('#scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 const coarse = matchMedia('(pointer: coarse)').matches;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Detail level: phones and tablets get a lighter version; ?quality=high|low overrides.
 const QUALITY = ['high', 'low'].includes(params.get('quality')) ? params.get('quality') : coarse ? 'low' : 'high';
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.5 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.NeutralToneMapping; // keeps the paintings' colours true
 renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 setMaxAnisotropy(Math.min(QUALITY === 'high' ? 16 : 8, renderer.capabilities.getMaxAnisotropy()));
 if (QUALITY === 'high') {
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false; // refreshed a few times per second (see the render loop)
 }
 
@@ -36,7 +40,8 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color('#1a1816');
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.55;
+scene.environmentIntensity = 0.42;
+const mirror = QUALITY === 'high' ? new FloorMirror() : null;
 
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 80);
 camera.rotation.order = 'YXZ';
@@ -45,6 +50,7 @@ function resize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   renderer.setSize(w, h);
+  if (mirror) mirror.setSize(w * 0.6, h * 0.6);
   camera.aspect = w / h;
   camera.fov = w < h ? 80 : 70; // wider view in portrait
   camera.updateProjectionMatrix();
@@ -100,7 +106,9 @@ function prepareWorks() {
         text: sr.intro,
         color: m.color,
         wall: a.room.wall,
-        preview: members[0].info,
+        floor: a.room.floor,
+        frame: a.room.frame,
+        preview: small(members[0].info),
         count: members.length
       };
     }
@@ -129,6 +137,16 @@ function prepareWorks() {
 
 const movementOf = (id) => (id === 'lobby' ? null : movementById[roomOf(id).movement]);
 
+// A smaller version of one painting, shown at the end of the passage to that artist's room.
+function glimpseOf(id) {
+  const list = paintingsIn(id);
+  if (!list.length) return null;
+  const step = STORY.find((s) => s.room === id);
+  const { info } = list.find((w) => step && w.painting.title === step.painting) || list[0];
+  return small(info);
+}
+const small = (info) => (info.thumb && info.ow > 600 ? { ...info, thumb: info.thumb.replace(/\/\d+px-/, '/500px-') } : info);
+
 function linkTo(id, kind, text) {
   const a = artistById[id];
   const m = movementOf(id);
@@ -139,7 +157,10 @@ function linkTo(id, kind, text) {
     kind,
     text,
     color: m ? m.color : '#9a7b47',
-    wall: a.room.wall
+    wall: a.room.wall,
+    floor: a.room.floor,
+    frame: a.room.frame,
+    preview: glimpseOf(id)
   };
 }
 
@@ -199,8 +220,9 @@ let room = null;
 let currentId = null;
 let transitioning = false;
 const controls = new Controls(canvas, { joystick: $('#joystick'), onTap, onHover });
+controls.calm = calm;
 
-function enterRoom(id, { from = null, via = null } = {}) {
+function enterRoom(id, { from = null, via = null, at = null } = {}) {
   if (!available.has(id)) id = 'lobby';
   if (room) {
     scene.remove(room.group);
@@ -215,6 +237,7 @@ function enterRoom(id, { from = null, via = null } = {}) {
     movements: MOVEMENTS,
     getTexture,
     quality: QUALITY,
+    mirror,
     placeholderLabel: PLACEHOLDERS ? 'DEVELOPER PLACEHOLDER' : ''
   });
   renderer.shadowMap.needsUpdate = true;
@@ -223,13 +246,74 @@ function enterRoom(id, { from = null, via = null } = {}) {
   currentId = id;
   const sp = room.spawn(from);
   controls.setPose(sp.x, sp.z, sp.yaw);
+  if (at !== null && room.views[at]) setPoseTo(viewpoint(at));
   updateHud();
-  showRoomCard(via);
+  if (story.isActive()) $('#roomcard').classList.remove('show');
+  else showRoomCard(via);
+  // the visitor left the story's path: fold the card, keep the way back
+  if (story.isActive() && story.steps[story.at].room !== id) story.fold(true);
+  if (id !== 'lobby') markVisited(wings[id] ? wings[id].parent.id : id);
   try {
     history.replaceState(null, '', `#${id}`);
   } catch {
     /* ignore */
   }
+}
+
+const setPoseTo = (v) => {
+  controls.setPose(v.x, v.z, v.yaw);
+  controls.pitch = v.pitch;
+};
+
+/** Where to stand, and how to look, to see painting `index` of this room well. */
+function viewpoint(index) {
+  const v = room.views[index];
+  const tan = Math.tan((camera.fov * Math.PI) / 360);
+  const inStory = story.isActive();
+  const portrait = camera.aspect < 0.8;
+  // share of the screen the painting may fill
+  const fill = portrait ? 0.86 : inStory ? 0.6 : 0.68;
+  const need = Math.max(v.h / 2 / (tan * (portrait ? (inStory ? 0.38 : 0.5) : fill)), v.w / 2 / (tan * camera.aspect * fill));
+  const dist = Math.max(1.5, Math.min(room.W * 0.62, need));
+  // in the story, stand a little to the left: the painting then sits to the right of the card
+  const aside = inStory && camera.aspect > 1.2 ? dist * tan * camera.aspect * 0.32 : 0;
+  const ideal = { x: v.x + v.into * dist, z: v.z + v.into * aside };
+  const p = { ...ideal };
+  room.collide(p); // step around benches and sculptures
+  // looking straight at the wall keeps the painting's edges parallel
+  let yaw = v.yaw;
+  if (Math.hypot(p.x - ideal.x, p.z - ideal.z) > 0.25) yaw = Math.atan2(p.x - v.x, p.z - v.z);
+  // phones in the story: painting above the card
+  const pitch = Math.atan2(v.y - 1.85, dist) - (inStory && portrait ? 0.24 : 0);
+  return { x: p.x, z: p.z, yaw, pitch };
+}
+
+/** Walks up to a painting. Resolves to false if the visitor walks off instead. */
+function stepUpTo(index) {
+  const v = viewpoint(index);
+  const d = Math.hypot(v.x - controls.x, v.z - controls.z);
+  return controls.glideTo(v, Math.min(1.5, 0.45 + d * 0.14));
+}
+
+// Rooms seen so far, kept on this device only.
+const visited = new Set();
+try {
+  JSON.parse(localStorage.getItem('museum.visited') || '[]').forEach((id) => visited.add(id));
+} catch {
+  /* private mode or damaged entry: start afresh */
+}
+function markVisited(id) {
+  visited.add(id);
+  try {
+    localStorage.setItem('museum.visited', JSON.stringify([...visited]));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Fetches the first pictures of a room the visitor is about to enter. */
+function preload(id) {
+  for (const w of (works[id] || []).slice(0, 4)) getTexture(w.wing ? w.wing.preview : w.info);
 }
 
 async function go(id, opts = {}) {
@@ -270,7 +354,8 @@ function showRoomCard(via) {
       <div class="rc-foot">${n} paintings, ${esc(a.series.date)} · <a href="#" data-info>About this series</a></div>`;
   } else if (currentId === 'lobby') {
     html = `<div class="rc-kicker">Entrance hall</div><div class="rc-title">From Impression to Abstraction</div>
-      <p>Walk through the door ahead to begin with Manet, or open the <a href="#" data-tl>timeline</a> to jump anywhere.</p>`;
+      <p>Walk through the door ahead to begin with Manet, or open the <a href="#" data-tl>timeline</a> to jump anywhere.</p>
+      <div class="rc-foot"><a href="#" data-story>Follow the story</a>: ${story.steps.length} paintings that show how one movement became the next.</div>`;
   } else {
     html = `<div class="rc-kicker" style="--c:${m.color}"><span class="dot"></span>${esc(m.short)} · ${years(a)}</div>
       <div class="rc-title">${esc(a.name)}</div>
@@ -288,6 +373,10 @@ function showRoomCard(via) {
     e.preventDefault();
     openTimeline();
   });
+  card.querySelector('[data-story]')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    story.start();
+  });
   clearTimeout(cardTimer);
   cardTimer = setTimeout(() => card.classList.remove('show'), via ? 14000 : 9000);
 }
@@ -302,7 +391,62 @@ function toast(text) {
 }
 
 // ───────────────────────────── modals ─────────────────────────────
-const viewer = new Viewer($('#viewer'), { onClose: modalClosed });
+const viewer = new Viewer($('#viewer'), {
+  onClose: modalClosed,
+  // stand in front of the painting being viewed, so closing the viewer leaves you there
+  onShow: (index) => room && room.views[index] && setPoseTo(viewpoint(index)),
+  related: sameMoment
+});
+
+/** Paintings by other artists made within a year of this one, other movements first. */
+function sameMoment(work) {
+  const here = roomOf(currentId);
+  const me = here.isWing ? here.parent.id : here.id;
+  const y = Math.floor(work.painting.year);
+  const best = {}; // one per artist
+  for (const [id, list] of Object.entries(works)) {
+    const owner = wings[id] ? wings[id].parent : artistById[id];
+    if (owner.id === me) continue;
+    list.filter((w) => !w.wing).forEach((w, index) => {
+      const gap = Math.abs(Math.floor(w.painting.year) - y);
+      if (gap > 1) return;
+      const score = gap * 2 + (owner.movement === here.movement ? 1 : 0);
+      if (!best[owner.id] || score < best[owner.id].score) best[owner.id] = { score, id, index, owner, w };
+    });
+  }
+  return Object.values(best)
+    .sort((a, b) => a.score - b.score)
+    .slice(0, 3)
+    .map(({ id, index, owner, w }) => ({
+      label: w.painting.title,
+      sub: `${owner.name}, ${w.painting.date} · ${movementById[owner.movement].short}`,
+      color: movementById[owner.movement].color,
+      go: () => {
+        viewer.close();
+        go(id, { at: index });
+      }
+    }));
+}
+
+const story = new Story($('#story'), {
+  onStep: async (step) => {
+    closeAll();
+    modalClosed();
+    $('#roomcard').classList.remove('show');
+    if (currentId === step.room) stepUpTo(step.index);
+    else await go(step.room, { at: step.index });
+    const next = story.steps[story.at + 1];
+    if (next) getTexture(next.info);
+  },
+  onLook: (step) => {
+    if (currentId === step.room) openPainting(step.index);
+    else go(step.room, { at: step.index }).then(() => openPainting(step.index));
+  },
+  onEnd: () => {
+    if (room) showRoomCard(null);
+  }
+});
+
 const timeline = new Timeline($('#timeline'), {
   movements: MOVEMENTS,
   onEnter: (id) => {
@@ -335,6 +479,7 @@ function modalClosed() {
 function openTimeline() {
   closeAll();
   modalOpened();
+  timeline.setVisited(visited);
   timeline.open(wings[currentId] ? wings[currentId].parent.id : currentId);
 }
 
@@ -349,6 +494,7 @@ function openDoor(link) {
   closeAll();
   modalOpened();
   const box = $('#doorcard');
+  preload(link.id);
   const here = roomOf(currentId);
   const kindText = { Roots: 'Roots', Legacy: 'What came next', Contemporary: 'Contemporaries', Begin: 'Begin the visit', Series: 'A series in its own wing', 'Main room': 'Back to the main room' }[link.kind] || link.kind;
   const plain = currentId === 'lobby' || link.kind === 'Series' || link.kind === 'Main room';
@@ -472,8 +618,14 @@ window.addEventListener('keydown', (e) => {
   if ($('#intro').classList.contains('open')) return;
   if (e.key === 't' || e.key === 'T') timeline.isOpen() ? (timeline.close(), modalClosed()) : openTimeline();
   if (e.key === 'i' || e.key === 'I') openInfo();
+  if ((e.key === 'n' || e.key === 'N') && !anyModalOpen() && !transitioning) story.isActive() ? story.root.querySelector('[data-act="next"]').click() : story.start();
 });
 $('#timelineBtn').addEventListener('click', openTimeline);
+$('#storyBtn').addEventListener('click', () => {
+  closeAll();
+  modalClosed();
+  story.isActive() ? story.end() : story.start();
+});
 $('#roomBtn').addEventListener('click', openInfo);
 $('#lobbyBtn').addEventListener('click', () => go('lobby'));
 $('#helpBtn').addEventListener('click', () => {
@@ -500,7 +652,11 @@ function onTap(x, y) {
   const hit = pick(x, y);
   if (!hit) return;
   const a = hit.action;
-  if (a.type === 'painting') openPainting(a.index);
+  if (a.type === 'painting') {
+    const here = currentId;
+    tooltip.classList.remove('show');
+    stepUpTo(a.index).then((arrived) => arrived && here === currentId && !anyModalOpen() && !transitioning && openPainting(a.index));
+  }
   else if (a.type === 'door') openDoor(a.link);
   else if (a.type === 'info') openInfo();
   else if (a.type === 'timeline') openTimeline();
@@ -553,16 +709,66 @@ function showMarker(p) {
   markerT = 1;
 }
 
+// Focus: move into a dialog when it opens, back to where it was when it closes.
+{
+  let returnTo = null;
+  const dialogs = document.querySelectorAll('.modal, .sheet, #intro');
+  const behind = [$('#hud'), $('#roomcard'), $('#story')];
+  let was = null;
+  new MutationObserver(() => {
+    const now = [...dialogs].find((d) => d.classList.contains('open')) || null;
+    if (now === was) return;
+    if (!was && now) returnTo = document.activeElement;
+    behind.forEach((b) => (b.inert = !!now));
+    const first = now && (now.querySelector('#enterBtn:not(:disabled)') || now.querySelector('[data-close]:not(div), [data-dismiss]'));
+    if (first) first.focus({ preventScroll: true });
+    else if (!now && returnTo && returnTo.isConnected) returnTo.focus({ preventScroll: true });
+    was = now;
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
+}
+
 // ───────────────────────────── loop ─────────────────────────────
+// Slower computers and phones: lower the drawing cost step by step until movement is smooth.
+const speed = { last: 0, frames: 0, time: 0, step: 0, off: params.has('debug') };
+const basePixelRatio = renderer.getPixelRatio();
+function watchSpeed() {
+  const now = performance.now();
+  const dt = now - speed.last;
+  speed.last = now;
+  if (speed.off || transitioning || viewer.isOpen() || document.hidden || dt > 3000) {
+    speed.frames = speed.time = 0;
+    return;
+  }
+  speed.time += dt;
+  // judge after 50 frames, or sooner when frames are very slow
+  if (++speed.frames < 50 && (speed.time < 3000 || speed.frames < 4)) return;
+  const avg = speed.time / speed.frames;
+  speed.frames = speed.time = 0;
+  if (avg < 37) return; // fine, including phones capped at 30 frames per second
+  const steps = [
+    () => renderer.setPixelRatio(Math.min(basePixelRatio, 1.25)),
+    () => mirror && mirror.setEnabled(false),
+    () => renderer.setPixelRatio(1),
+    () => renderer.setPixelRatio(0.75)
+  ];
+  if (speed.step >= steps.length) speed.off = true;
+  else {
+    steps[speed.step++]();
+    resize();
+  }
+}
+
 const clock = new THREE.Clock();
 let elapsed = 0;
 let bob = 0;
 let stuckTime = 0;
 let frameCount = 0;
+let introYaw = 0;
 function frame() {
   const dt = Math.min(0.05, clock.getDelta());
   elapsed += dt;
   if (room) {
+    if ($('#intro').classList.contains('open') && !$('#intro').classList.contains('help') && !calm) controls.yaw = introYaw + Math.sin(elapsed * 0.12) * 0.16;
     const mv = controls.update(dt);
     if (mv.moving && !transitioning) {
       const before = { x: controls.x, z: controls.z };
@@ -579,7 +785,7 @@ function frame() {
       bob += moved * 5.5;
       if (door) go(door.id, { from: currentId, via: door });
     }
-    camera.position.set(controls.x, EYE + Math.sin(bob) * 0.025, controls.z);
+    camera.position.set(controls.x, EYE + (calm ? 0 : Math.sin(bob) * 0.02), controls.z);
     camera.rotation.set(controls.pitch, controls.yaw, 0);
     for (const f of room.animate) f(dt, elapsed);
   }
@@ -591,6 +797,10 @@ function frame() {
   processHover();
   // shadows only change when props move: refresh them about 8 times per second
   if (QUALITY === 'high' && (frameCount++ % 8 === 0)) renderer.shadowMap.needsUpdate = true;
+  watchSpeed();
+  // the viewer covers the room: no need to redraw it at full rate
+  if (viewer.isOpen() && frameCount % 12) return requestAnimationFrame(frame);
+  if (mirror && room) mirror.render(renderer, scene, camera, [room.floor, marker]);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -625,8 +835,8 @@ async function start() {
     errors = res.errors;
   }
   prepareWorks();
-  const shown = Object.values(works).reduce((s, l) => s + l.length, 0);
-  const rooms = available.size - 1;
+  const shown = Object.values(works).reduce((s, l) => s + l.filter((w) => !w.wing).length, 0);
+  const rooms = ARTISTS.filter((a) => available.has(a.id)).length;
   bar.style.width = '100%';
   if (!shown) {
     status.innerHTML = `Could not reach Wikimedia Commons, so no paintings can be shown. Check your connection and <a href="#" id="retry">try again</a>.`;
@@ -652,16 +862,36 @@ async function start() {
   const hash = location.hash.replace('#', '');
   enterRoom(available.has(hash) ? hash : 'lobby');
   $('#roomcard').classList.remove('show');
+  introYaw = controls.yaw;
+  story.setSteps(
+    STORY.map((s) => {
+      const index = paintingsIn(s.room).findIndex((w) => w.painting.title === s.painting);
+      if (index < 0) return null;
+      const w = paintingsIn(s.room)[index];
+      return { ...s, index, info: w.info, date: w.painting.date, artist: artistById[s.room], movement: movementOf(s.room) };
+    }).filter(Boolean)
+  );
+  const storyStart = $('#storyStart');
+  if (story.steps.length) {
+    storyStart.hidden = false;
+    storyStart.addEventListener('click', () => {
+      intro.classList.remove('open', 'help');
+      modalClosed();
+      story.start();
+    });
+  } else $('#storyBtn').hidden = true;
   btn.disabled = false;
   btn.textContent = hash && available.has(hash) && hash !== 'lobby' ? `Enter ${roomOf(hash).short}` : 'Enter the museum';
   btn.addEventListener('click', () => {
     intro.classList.remove('open', 'help');
+    controls.yaw = introYaw;
     modalClosed();
-    showRoomCard(null);
+    if (!story.isActive()) showRoomCard(null);
   });
+  btn.focus({ preventScroll: true });
   document.body.classList.add('ready');
   requestAnimationFrame(frame);
-  if (params.has('debug')) window.__museum = { go, enterRoom, controls, camera, works, images, openPainting, openTimeline, openDoor, linksFor, room: () => room };
+  if (params.has('debug')) window.__museum = { go, enterRoom, controls, camera, works, images, openPainting, openTimeline, openDoor, linksFor, story, viewer, stepUpTo, room: () => room };
 }
 
 start();

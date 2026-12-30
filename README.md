@@ -15,7 +15,9 @@ The visit is organised around one question: **how does one movement become anoth
 - **Series wings**: notable series have their own wing off the artist's room — Monet's *Haystacks*, *Rouen Cathedral*, *Japanese Bridge* and *Water Lilies*, Cézanne's *Mont Sainte-Victoire* and *Card Players*, Pissarro's *Boulevard Montmartre*, Van Gogh's *Sunflowers*. In the main room, the series takes the place of its first painting as a doorway, with that painting visible at the end of the passage. Inside, the canvases hang in order, with a wall text on the series and on how to compare the canvases.
 - **Wall texts** explain each artist's sources, where their movement came from and what it became.
 - **Timeline** (button or `T`): movements as lanes, artists as bars, influences as arrows. Tap an artist to see roots, legacy and contemporaries, then jump straight to their room.
-- **Painting viewer**: click or tap any painting to see it large, with its date, collection, a short explanation, and the image's source and licence on Wikimedia Commons.
+  The timeline also marks the rooms you have already visited (remembered on your device only).
+- **The story** (button or `N`): a guided walk through 15 paintings, from Manet to Miró. Each step says what changed and why, and walks you up to the painting. Fold the card to look around freely, then pick it up again.
+- **Painting viewer**: click or tap a painting to walk up to it and see it large. Zoom with the wheel, a pinch or a click, drag to move around, swipe for the next one. It shows the date, collection, a short explanation, the artist's age, what other artists were painting at the same moment, and the image's source and licence on Wikimedia Commons.
 
 ## Artists
 
@@ -65,7 +67,7 @@ Opening `index.html` straight from disk won't work, because ES modules need a we
 Useful URL options:
 
 - `#monet`, `#cezanne`… opens directly in an artist's room;
-- `?quality=high` or `?quality=low` forces a detail level. Computers get **high** by default: shadows from the skylights, varnish sheen and carved gilt, hanging wires, light shafts and dust, security cameras. Phones and tablets get **low**: paneling, corner shading, floor borders, canvas texture and recessed skylights, without the costlier effects.
+- `?quality=high` or `?quality=low` forces a detail level. Computers get **high** by default: floor reflections, sunlight and shadows from the skylights, varnish sheen and carved gilt, hanging wires, light shafts and dust, security cameras. Phones and tablets get **low**: paneling, corner shading, floor borders, canvas texture and recessed skylights, without the costlier effects. If drawing is still slow, the museum lowers its resolution step by step, then turns the reflections off.
 - `?placeholders=1` is developer mode: it draws labelled placeholders instead of loading images, to work on the 3D layout offline.
 
 ### Publishing on GitHub Pages
@@ -81,6 +83,7 @@ The workflow `.github/workflows/pages.yml` publishes the site whenever `main` ch
 | Look at a painting | click it | tap it |
 | See where a door leads | click the door or its sign | tap it |
 | Timeline / room info | `T` / `I` | buttons at the top |
+| Guided story | `N` | button at the top |
 
 ## Project structure
 
@@ -92,10 +95,12 @@ js/images.js            Wikimedia Commons resolver (browser + Node)
 js/data/artists.js      artists, paintings (chronological), influences, contemporaries
 js/data/movements.js    movements: where each came from, what it became
 js/museum/room.js       builds a room: walls, doors, paintings, lights, wall texts
+js/data/story.js        the guided story: 15 paintings and what changed at each
+js/museum/mirror.js     floor reflections
 js/museum/props.js      the objects that give each room its character
 js/museum/textures.js   procedural floors, walls, labels and signs (canvas)
 js/museum/controls.js   mouse / keyboard / touch controls
-js/ui/                  painting viewer, timeline
+js/ui/                  painting viewer, timeline, guided story
 scripts/verify-images.mjs  builds data/images.json
 tests/                  node:test checks
 ```
